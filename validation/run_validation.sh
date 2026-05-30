@@ -23,6 +23,10 @@ cc -std=c11 -O2 -Wall -Wextra \
    "$HERE/test_pk_model.c" "$SRC/pk_model.c" \
    -lm -o "$OUT"
 
-echo "[3/3] Running validation..."
+echo "[3/4] Running validation..."
 echo
 "$OUT"
+
+echo
+echo "[4/4] Checking bisection bracket validity across input space..."
+node "$HERE/bracket_check.js"
