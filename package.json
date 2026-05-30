@@ -1,0 +1,24 @@
+{
+  "name": "remimazolam_pebble_induction",
+  "author": "ysuzuki",
+  "version": "0.1.0",
+  "keywords": ["pebble-app"],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Remi Induction",
+    "uuid": "72c4de99-2b6f-4fa4-ac37-8204d42a9485",
+    "sdkVersion": "3",
+    "enableMultiJS": false,
+    "targetPlatforms": [
+      "basalt",
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "resources": {
+      "media": []
+    }
+  }
+}

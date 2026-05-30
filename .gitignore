@@ -1,0 +1,12 @@
+# Pebble build artifacts
+build/
+*.pbw
+
+# host validation build artifacts
+validation/build/
+validation/*.o
+validation/test_runner
+
+# OS / editor
+.DS_Store
+*.swp
