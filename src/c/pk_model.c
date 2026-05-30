@@ -177,9 +177,18 @@ static bool calc_plasma_coefficients(const PKParams *p, PlasmaCoeffs *c) {
  * that arm-none-eabi-gcc 14.2 (-Os) miscompiles on the Pebble target (it
  * silently produced Inf and a wrong ke0 there). bisection is also far simpler,
  * which is what makes it robust to that codegen bug.
+ *
+ * The bracket is tightened to the validated *physiological* root range. Across
+ * the full input space (validation/bracket_check.js) every real ke0 root lies
+ * in [0.146, 0.301] and no rate constant lies above 0.078. The bracket [0.12,
+ * 0.35] safely contains all roots while excluding both the singularities below
+ * and the region where a miscompiled eval produced a spurious ~0.40 "root" on
+ * the watch. A result must additionally fall inside this range or the caller
+ * falls back to the regression estimate — so a grossly wrong (non-physiological)
+ * ke0 is never used, even if the eval misbehaves on a given target.
  */
-#define KE0_BRACKET_LO 0.10
-#define KE0_BRACKET_HI 0.45
+#define KE0_BRACKET_LO 0.12
+#define KE0_BRACKET_HI 0.35
 
 static double eval_ke0_function(double ke0d, const PlasmaCoeffs *c, double t_peakd) {
     /* Evaluate in single precision (float) using the hardware FPU. The Pebble
@@ -222,7 +231,10 @@ static bool calc_ke0_numerical(const PlasmaCoeffs *c, double t_peak, double *out
     }
 
     double r = 0.5 * (a + b);
-    if (!isfinite(r) || r < 0.05 || r > 0.5) return false;
+    /* Accept only a physiologically plausible root (the validated range with a
+       hair of margin). Anything else means the evaluation misbehaved on this
+       target; signal failure so the caller uses the regression estimate. */
+    if (!isfinite(r) || r < KE0_BRACKET_LO || r > KE0_BRACKET_HI) return false;
     *out = r;
     return true;
 }
