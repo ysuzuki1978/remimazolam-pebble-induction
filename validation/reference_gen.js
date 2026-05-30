@@ -1,0 +1,153 @@
+/*
+ * reference_gen.js — generate golden reference values from the ORIGINAL
+ * JavaScript engine, for validating the C port (src/c/pk_model.c).
+ *
+ * Source of truth (frozen copy in this dir):
+ *   masui-ke0-calculator.reference.js  (== utils/masui-ke0-calculator.js)
+ *
+ * The RK4 effect-site integration below is copied verbatim from
+ * js/induction-engine.js updateStateRK4(), and the ke0 selection from
+ * induction-engine.calculatePKParameters().
+ *
+ * Output: validation/reference_data.h  (C arrays — no JSON parsing needed).
+ *
+ * Run:  node validation/reference_gen.js
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { MasuiKe0Calculator } = require('./masui-ke0-calculator.reference.js');
+
+// ---- PK params + ke0 selection (mirror induction-engine.calculatePKParameters) ----
+function computePK(patient) {
+    const result = MasuiKe0Calculator.calculateKe0Complete(
+        patient.age, patient.weight, patient.height, patient.sex, patient.asaPS);
+    if (!result.success) throw new Error('PK calc failed: ' + result.error);
+
+    const pk = result.pkParameters;
+    const rc = result.rateConstants;
+    let ke0 = result.ke0_numerical;
+    if (!ke0 || ke0 <= 0) ke0 = result.ke0_regression;
+    if (!ke0 || ke0 <= 0) ke0 = 0.15;
+
+    return {
+        V1: pk.V1, V2: pk.V2, V3: pk.V3, CL: pk.CL, Q2: pk.Q2, Q3: pk.Q3,
+        k10: rc.k10, k12: rc.k12, k13: rc.k13, k21: rc.k21, k31: rc.k31,
+        ke0: ke0
+    };
+}
+
+// ---- one RK4 step (verbatim from induction-engine.updateStateRK4) ----
+function rk4Step(state, pk, continuousRate, dt) {
+    const { k10, k12, k21, k13, k31, ke0, V1 } = pk;
+    const derivatives = (s) => {
+        const plasmaConc = s.a1 / V1;
+        return {
+            da1dt: continuousRate - (k10 + k12 + k13) * s.a1 + k21 * s.a2 + k31 * s.a3,
+            da2dt: k12 * s.a1 - k21 * s.a2,
+            da3dt: k13 * s.a1 - k31 * s.a3,
+            dcedt: ke0 * (plasmaConc - s.ce)
+        };
+    };
+    const k1 = derivatives(state);
+    const s2 = { a1: state.a1 + 0.5*dt*k1.da1dt, a2: state.a2 + 0.5*dt*k1.da2dt,
+                 a3: state.a3 + 0.5*dt*k1.da3dt, ce: state.ce + 0.5*dt*k1.dcedt };
+    const k2 = derivatives(s2);
+    const s3 = { a1: state.a1 + 0.5*dt*k2.da1dt, a2: state.a2 + 0.5*dt*k2.da2dt,
+                 a3: state.a3 + 0.5*dt*k2.da3dt, ce: state.ce + 0.5*dt*k2.dcedt };
+    const k3 = derivatives(s3);
+    const s4 = { a1: state.a1 + dt*k3.da1dt, a2: state.a2 + dt*k3.da2dt,
+                 a3: state.a3 + dt*k3.da3dt, ce: state.ce + dt*k3.dcedt };
+    const k4 = derivatives(s4);
+
+    state.a1 += (dt/6.0) * (k1.da1dt + 2*k2.da1dt + 2*k3.da1dt + k4.da1dt);
+    state.a2 += (dt/6.0) * (k1.da2dt + 2*k2.da2dt + 2*k3.da2dt + k4.da2dt);
+    state.a3 += (dt/6.0) * (k1.da3dt + 2*k2.da3dt + 2*k3.da3dt + k4.da3dt);
+    state.ce += (dt/6.0) * (k1.dcedt + 2*k2.dcedt + 2*k3.dcedt + k4.dcedt);
+
+    state.a1 = Math.max(0, state.a1);
+    state.a2 = Math.max(0, state.a2);
+    state.a3 = Math.max(0, state.a3);
+    state.ce = Math.max(0, state.ce);
+}
+
+// ---- test cases (representative + boundary patients), bolus-only ----
+const CASES = [
+    { name: "M50/70/170 ASA1-2 b7",   age:50, weight:70, height:170, sex:0, asaPS:0, bolus:7.0 },
+    { name: "M50/70/170 ASA1-2 b12",  age:50, weight:70, height:170, sex:0, asaPS:0, bolus:12.0 },
+    { name: "F70/55/155 ASA3-4 b5",   age:70, weight:55, height:155, sex:1, asaPS:1, bolus:5.0 },
+    { name: "M30/90/180 ASA1-2 b14",  age:30, weight:90, height:180, sex:0, asaPS:0, bolus:14.0 },
+    { name: "F18/50/160 ASA1-2 b4",   age:18, weight:50, height:160, sex:1, asaPS:0, bolus:4.0 },
+    { name: "F100/45/150 ASA3-4 b3",  age:100, weight:45, height:150, sex:1, asaPS:1, bolus:3.0 },
+    { name: "M40/120/175 ASA1-2 b15", age:40, weight:120, height:175, sex:0, asaPS:0, bolus:15.0 },
+    { name: "M85/60/165 ASA3-4 b6",   age:85, weight:60, height:165, sex:0, asaPS:1, bolus:6.0 },
+];
+
+const DT = 0.01;                 // minutes per step (== 0.6 s, matches engine)
+const T_MAX = 10.0;              // minutes
+const T_STEP = 0.5;              // sample every 0.5 min
+const NPOINTS = Math.round(T_MAX / T_STEP) + 1; // 21
+const timepoints = [];
+for (let i = 0; i < NPOINTS; i++) timepoints.push(i * T_STEP);
+
+// 17 significant digits preserves IEEE-754 double exactly enough for C literals.
+const lit = (v) => Number(v).toPrecision(17);
+
+function simulate(c, pk) {
+    const state = { a1: c.bolus, a2: 0, a3: 0, ce: 0 };
+    const continuousRate = 0.0; // bolus-only
+    const cp = [], ce = [];
+    let stepsDone = 0;
+    for (let i = 0; i < NPOINTS; i++) {
+        const targetSteps = Math.round(timepoints[i] / DT);
+        while (stepsDone < targetSteps) { rk4Step(state, pk, continuousRate, DT); stepsDone++; }
+        cp.push(state.a1 / pk.V1);
+        ce.push(state.ce);
+    }
+    return { cp, ce };
+}
+
+// ---- emit reference_data.h ----
+let out = '';
+out += '/* AUTO-GENERATED by validation/reference_gen.js — DO NOT EDIT. */\n';
+out += '/* Golden values from the original JS engine (Masui 2022 + RK4). */\n';
+out += '#ifndef REFERENCE_DATA_H\n#define REFERENCE_DATA_H\n\n';
+out += `#define REF_NPOINTS ${NPOINTS}\n`;
+out += `#define REF_DT ${lit(DT)}\n\n`;
+
+out += 'typedef struct {\n';
+out += '    const char *name;\n';
+out += '    double age, weight, height;\n    int sex, asaps;\n    double bolus;\n';
+out += '    double V1, V2, V3, CL, Q2, Q3;\n';
+out += '    double k10, k12, k13, k21, k31, ke0;\n';
+out += '    const double *cp;\n    const double *ce;\n';
+out += '} RefCase;\n\n';
+
+out += 'static const double REF_T[REF_NPOINTS] = { ';
+out += timepoints.map(lit).join(', ');
+out += ' };\n\n';
+
+const caseStructs = [];
+CASES.forEach((c, idx) => {
+    const pk = computePK(c);
+    const sim = simulate(c, pk);
+    out += `static const double case${idx}_cp[REF_NPOINTS] = { ${sim.cp.map(lit).join(', ')} };\n`;
+    out += `static const double case${idx}_ce[REF_NPOINTS] = { ${sim.ce.map(lit).join(', ')} };\n`;
+    caseStructs.push(
+        `    { ${JSON.stringify(c.name)}, ${lit(c.age)}, ${lit(c.weight)}, ${lit(c.height)}, ` +
+        `${c.sex}, ${c.asaPS}, ${lit(c.bolus)}, ` +
+        `${lit(pk.V1)}, ${lit(pk.V2)}, ${lit(pk.V3)}, ${lit(pk.CL)}, ${lit(pk.Q2)}, ${lit(pk.Q3)}, ` +
+        `${lit(pk.k10)}, ${lit(pk.k12)}, ${lit(pk.k13)}, ${lit(pk.k21)}, ${lit(pk.k31)}, ${lit(pk.ke0)}, ` +
+        `case${idx}_cp, case${idx}_ce }`
+    );
+});
+
+out += '\nstatic const RefCase REF_CASES[] = {\n';
+out += caseStructs.join(',\n');
+out += '\n};\n\n';
+out += 'static const int REF_NCASES = (int)(sizeof(REF_CASES) / sizeof(REF_CASES[0]));\n\n';
+out += '#endif /* REFERENCE_DATA_H */\n';
+
+const outPath = path.join(__dirname, 'reference_data.h');
+fs.writeFileSync(outPath, out);
+console.error(`Wrote ${outPath}: ${CASES.length} cases x ${NPOINTS} timepoints.`);
