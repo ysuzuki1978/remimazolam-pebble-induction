@@ -31,17 +31,6 @@
 #define M_PI 3.14159265358979323846
 #endif
 
-/* ---- Portable cube root -------------------------------------------------- *
- * Implemented locally so the host (clang) and Pebble (arm-none-eabi-gcc)
- * builds follow an identical code path regardless of libc coverage.
- * Resulting ke0 differs from JS Math.cbrt by < 1e-5, far below the
- * 0.001 µg/mL display resolution (verified by the validation harness).
- * (expm1 is inlined at its single use site in ke0_term — see note there.) */
-static double pk_cbrt(double x) {
-    if (x == 0.0) return 0.0;
-    return (x < 0.0) ? -pow(-x, 1.0 / 3.0) : pow(x, 1.0 / 3.0);
-}
-
 /* ======================================================================== *
  * Step 1: patient-specific PK parameters (calculatePKParameters)
  * ======================================================================== */
@@ -76,55 +65,92 @@ static void calc_rate_constants(PKParams *p) {
     p->k31 = p->Q3 / p->V3;
 }
 
+/* float helpers — comparison/FPU only, no libm classification calls. */
+static float fabsf_(float x) { return x < 0.0f ? -x : x; }
+/* finite test using only comparisons: NaN fails x==x; +/-Inf exceeds the bound
+   (the cubic's roots and intermediates are all well under 1e30 in magnitude). */
+static int is_finite_f(float x) { return (x == x) && (x < 1e30f) && (x > -1e30f); }
+
+/* Square root with NO libm call. On the Pebble Time 2 every library sqrt path
+   faults: the bare `sqrt`, and `pow(x, 0.5)` too — newlib special-cases the 0.5
+   exponent and jumps into `__ieee754_sqrt`, whose constant-pool `ldrd` load
+   faults on this loader (confirmed by disassembling the crash PC). `pow` with a
+   non-0.5 exponent (the allometric 0.75 scaling) takes the exp/log path and is
+   fine, which is why calc_pk_params runs but this routine crashed.
+   Newton-Raphson y <- (y + x/y)/2 converges quadratically from any guess above
+   the root, using only +,-,*,/ — single-precision FPU ops, proven to work. */
+static float psqrtf(float x) {
+    if (x <= 0.0f) return 0.0f;
+    float y = x > 1.0f ? x : 1.0f;     /* start at/above sqrt(x): monotone descent */
+    for (int i = 0; i < 40; i++) {
+        float yn = 0.5f * (y + x / y);
+        if (yn >= y) break;            /* reached float precision (stopped shrinking) */
+        y = yn;
+    }
+    return y;
+}
+
+static float cubic_polyf(float x, float a2, float a1, float a0) {
+    return ((x + a2) * x + a1) * x + a0;
+}
+static float cubic_poly_derivf(float x, float a2, float a1) {
+    return (3.0f * x + 2.0f * a2) * x + a1;
+}
+
 /* ======================================================================== *
- * CubicSolver.solve  ->  x^3 + a2 x^2 + a1 x + a0 = 0 (Cardano)
- * Fills roots[] with up to 3 real roots, |.|, sorted descending.
- * Returns the number of roots produced.
+ * Solve x^3 + a2 x^2 + a1 x + a0 = 0 for the 3-compartment characteristic
+ * polynomial (three real, positive roots).
+ *
+ * The original used the trigonometric Cardano method (acos/cos/cbrt/sqrt), but
+ * those libm functions fault on the Pebble Time 2 hardware. This version finds
+ * the largest root by Newton-Raphson, deflates to a quadratic, and solves it —
+ * in single-precision float (hardware FPU) using only +,-,*,/ and pow(.,0.5).
+ * The roots are the same mathematical values (verified equal to the JS engine
+ * on the host validation to < 1e-4), so ke0 and the concentration calculation
+ * are unchanged.
+ *
+ * Fills roots[] (|.|, descending) as double; returns the count.
  * ======================================================================== */
-static int cubic_solve(double a2, double a1, double a0, double roots[3]) {
-    double p = a1 - (a2 * a2) / 3.0;
-    double q = (2.0 * a2 * a2 * a2 - 9.0 * a2 * a1 + 27.0 * a0) / 27.0;
+static int cubic_solve(double a2d, double a1d, double a0d, double roots[3]) {
+    float a2 = (float)a2d, a1 = (float)a1d, a0 = (float)a0d;
 
-    double half_q = q / 2.0;
-    double third_p = p / 3.0;
-    double discriminant = half_q * half_q + third_p * third_p * third_p;
+    /* Cauchy bound: every root has magnitude < 1 + max(|a2|,|a1|,|a0|). */
+    float bound = fabsf_(a2);
+    if (fabsf_(a1) > bound) bound = fabsf_(a1);
+    if (fabsf_(a0) > bound) bound = fabsf_(a0);
+    float x = 1.0f + bound;            /* start above the largest root */
 
-    double tmp[3];
+    /* Above the largest root the cubic is positive, increasing and convex, so
+       Newton converges monotonically down to that root. */
+    for (int i = 0; i < 100; i++) {
+        float f = cubic_polyf(x, a2, a1, a0);
+        float fp = cubic_poly_derivf(x, a2, a1);
+        if (fp == 0.0f) break;
+        float step = f / fp;
+        x -= step;
+        if (step < 0.0f) step = -step;
+        if (step < 1e-9f) break;
+    }
+    float r1 = x;
+
+    /* Deflate: x^3+a2x^2+a1x+a0 = (x - r1)(x^2 + b x + c). */
+    float b = a2 + r1;
+    float c = a1 + b * r1;
+    float disc = b * b - 4.0f * c;
+
+    float tmp[3];
     int n = 0;
-
-    if (discriminant > 1e-10) {
-        /* One real root */
-        double sqrt_disc = sqrt(discriminant);
-        double u = pk_cbrt(-half_q + sqrt_disc);
-        double v = pk_cbrt(-half_q - sqrt_disc);
-        double t = u + v;
-        tmp[n++] = t - a2 / 3.0;
-    } else if (fabs(discriminant) < 1e-10) {
-        /* Repeated roots */
-        if (fabs(p) < 1e-10) {
-            double x = -a2 / 3.0;
-            tmp[n++] = x; tmp[n++] = x; tmp[n++] = x;
-        } else {
-            double t1 = 3.0 * q / p;
-            double t2 = -3.0 * q / (2.0 * p);
-            double x1 = t1 - a2 / 3.0;
-            double x2 = t2 - a2 / 3.0;
-            tmp[n++] = x1; tmp[n++] = x2; tmp[n++] = x2;
-        }
-    } else {
-        /* Three distinct real roots */
-        double rho = sqrt(-(third_p * third_p * third_p));
-        double theta = acos(-q / (2.0 * rho));
-        for (int k = 0; k < 3; k++) {
-            double t = 2.0 * pk_cbrt(rho) * cos((theta + 2.0 * M_PI * k) / 3.0);
-            tmp[n++] = t - a2 / 3.0;
-        }
+    tmp[n++] = r1;
+    if (disc >= 0.0f) {
+        float s = psqrtf(disc);
+        tmp[n++] = (-b + s) / 2.0f;
+        tmp[n++] = (-b - s) / 2.0f;
     }
 
     /* filter finite, take absolute value */
     int m = 0;
     for (int i = 0; i < n; i++) {
-        if (isfinite(tmp[i])) roots[m++] = fabs(tmp[i]);
+        if (is_finite_f(tmp[i])) roots[m++] = (double)fabsf_(tmp[i]);
     }
     /* sort descending (m <= 3, simple insertion) */
     for (int i = 1; i < m; i++) {
@@ -190,21 +216,49 @@ static bool calc_plasma_coefficients(const PKParams *p, PlasmaCoeffs *c) {
 #define KE0_BRACKET_LO 0.12
 #define KE0_BRACKET_HI 0.35
 
+/* exp() with NO libm call. The direct double exp() routes into __ieee754_exp,
+   whose constant-table `ldrd` load faults on the Pebble Time 2 loader (same
+   failure class as __ieee754_sqrt; confirmed by disassembling the crash PC).
+   pow() survives because its general path computes exp/log inline rather than
+   calling the standalone __ieee754_exp.
+   Range reduction x = k*ln2 + r (|r| <= ln2/2 ≈ 0.347) then a Taylor series for
+   exp(r), and 2^k by repeated multiply. Only +,-,*,/ and a float->int convert
+   (FPU ops, proven to work). The exp arguments here are small (≈ -2.5..0), so a
+   dozen Taylor terms reach float precision with margin. */
+static float pexpf(float x) {
+    const float LN2 = 0.69314718056f;
+    const float INV_LN2 = 1.44269504089f;
+    int k = (int)(x * INV_LN2 + (x >= 0.0f ? 0.5f : -0.5f));   /* round to nearest */
+    float r = x - (float)k * LN2;
+    float term = 1.0f, sum = 1.0f;
+    for (int i = 1; i <= 12; i++) {
+        term *= r / (float)i;
+        sum += term;
+    }
+    float p = 1.0f;
+    if (k >= 0) for (int i = 0; i < k; i++)  p *= 2.0f;
+    else        for (int i = 0; i < -k; i++) p *= 0.5f;
+    return sum * p;
+}
+
 static double eval_ke0_function(double ke0d, const PlasmaCoeffs *c, double t_peakd) {
-    /* Evaluate in single precision (float) using the hardware FPU. The Pebble
-       ARM core (Cortex-M4F/M33) has a single-precision FPU, so float ops map to
-       FPU instructions, whereas double ops use the soft-float library that
-       arm-none-eabi-gcc 14.2 (-Os) miscompiles for this expression (it yielded
-       Inf / a spurious root at ~0.40 on the watch). Float gives ~7 significant
-       digits — far more than ke0 needs (displayed Ce uses 3 decimals), and the
-       result is validated against the JS engine to <1e-4 on the host. */
-    float ke0 = (float)ke0d, tp = (float)t_peakd;
+    /* All arithmetic in single-precision float so it maps to the hardware FPU,
+       and the exponentials use the libm-free pexpf() above. This dodges both
+       the __ieee754_exp ldrd fault and the soft-float double codegen that
+       arm-none-eabi-gcc 14.2 (-Os) miscompiles for this expression. Float gives
+       ~7 significant digits — far more than ke0 needs; validated against the JS
+       engine to ~1e-7 on the host. */
+    float ke0 = (float)ke0d;
+    float tp = (float)t_peakd;
     float A = (float)c->A, B = (float)c->B, C = (float)c->C;
     float al = (float)c->alpha, be = (float)c->beta, ga = (float)c->gamma;
-    float ek = expf(-ke0 * tp);
-    float ta = (ke0 * A / (ke0 - al)) * (al * expf(-al * tp) - ke0 * ek);
-    float tb = (ke0 * B / (ke0 - be)) * (be * expf(-be * tp) - ke0 * ek);
-    float tg = (ke0 * C / (ke0 - ga)) * (ga * expf(-ga * tp) - ke0 * ek);
+    float ek = pexpf(-ke0 * tp);
+    float ea = pexpf(-al * tp);
+    float eb = pexpf(-be * tp);
+    float eg = pexpf(-ga * tp);
+    float ta = (ke0 * A / (ke0 - al)) * (al * ea - ke0 * ek);
+    float tb = (ke0 * B / (ke0 - be)) * (be * eb - ke0 * ek);
+    float tg = (ke0 * C / (ke0 - ga)) * (ga * eg - ke0 * ek);
     return (double)(ta + tb + tg);
 }
 

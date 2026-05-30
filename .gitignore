@@ -15,3 +15,6 @@ screenshots/
 # OS / editor
 .DS_Store
 *.swp
+
+# waf build lock
+.lock-waf_*
