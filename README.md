@@ -36,6 +36,15 @@ requirement that the concentration calculation must not be altered.
 Buttons in the run window: **SELECT** = record LOC · **UP** = pause/resume ·
 **BACK** = return to the form.
 
+## Screenshots
+
+Captured on the Pebble Time 2 (`emery`) emulator.
+
+| Patient form | Edit a value | Live prediction | LOC recorded |
+|:---:|:---:|:---:|:---:|
+| <img src="screenshots/input_form.png" width="190"> | <img src="screenshots/numwindow.png" width="190"> | <img src="screenshots/run_ke0.png" width="190"> | <img src="screenshots/run_loc.png" width="190"> |
+| Age / Weight / Height / Sex / ASA-PS / Bolus | up / down + select | Ce, ke0 in use, time, Cp | Ce & time at loss of consciousness |
+
 ## Scientific basis
 
 The pharmacokinetic model, the effect-site rate constant ke0, and the
