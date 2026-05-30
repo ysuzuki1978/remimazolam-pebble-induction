@@ -28,12 +28,37 @@ PatientInput g_input = {
     .bolus_x10 = 70,
 };
 
-void app_load_input(void) { /* persist support added in Phase 4 */ }
-void app_save_input(void) { /* persist support added in Phase 4 */ }
+/* Persist storage keys for the patient input. */
+enum {
+    PK_KEY_AGE = 1,
+    PK_KEY_WEIGHT,
+    PK_KEY_HEIGHT,
+    PK_KEY_SEX,
+    PK_KEY_ASAPS,
+    PK_KEY_BOLUS_X10,
+};
+
+void app_load_input(void) {
+    if (persist_exists(PK_KEY_AGE))       g_input.age       = persist_read_int(PK_KEY_AGE);
+    if (persist_exists(PK_KEY_WEIGHT))    g_input.weight    = persist_read_int(PK_KEY_WEIGHT);
+    if (persist_exists(PK_KEY_HEIGHT))    g_input.height    = persist_read_int(PK_KEY_HEIGHT);
+    if (persist_exists(PK_KEY_SEX))       g_input.sex       = persist_read_int(PK_KEY_SEX);
+    if (persist_exists(PK_KEY_ASAPS))     g_input.asaps     = persist_read_int(PK_KEY_ASAPS);
+    if (persist_exists(PK_KEY_BOLUS_X10)) g_input.bolus_x10 = persist_read_int(PK_KEY_BOLUS_X10);
+}
+
+void app_save_input(void) {
+    persist_write_int(PK_KEY_AGE,       g_input.age);
+    persist_write_int(PK_KEY_WEIGHT,    g_input.weight);
+    persist_write_int(PK_KEY_HEIGHT,    g_input.height);
+    persist_write_int(PK_KEY_SEX,       g_input.sex);
+    persist_write_int(PK_KEY_ASAPS,     g_input.asaps);
+    persist_write_int(PK_KEY_BOLUS_X10, g_input.bolus_x10);
+}
 
 static void init(void) {
     app_load_input();
-    run_window_push();
+    input_window_push();
 }
 
 static void deinit(void) {
