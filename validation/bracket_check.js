@@ -14,7 +14,7 @@
 'use strict';
 const { MasuiKe0Calculator } = require('./masui-ke0-calculator.reference.js');
 
-const LO = 0.10, HI = 0.45;
+const LO = 0.12, HI = 0.35;
 const ages = [18, 30, 54, 75, 100];
 const weights = [30, 50, 70, 120, 200];
 const heights = [120, 150, 170, 200, 220];

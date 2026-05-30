@@ -40,6 +40,7 @@ static char s_ce_buf[16];
 static char s_time_buf[16];
 static char s_cp_buf[24];
 static char s_loc_buf[48];
+static char s_unit_buf[24];
 
 static int elapsed_seconds(void) {
     /* 1 tick = 0.6 s; round to nearest second for display */
@@ -143,7 +144,6 @@ static void window_load(Window *window) {
 
     s_unit_layer = make_label(root, GRect(0, 74, w, 18),
                               FONT_KEY_GOTHIC_14, GTextAlignmentCenter);
-    text_layer_set_text(s_unit_layer, "effect-site");
 
     s_time_layer = make_label(root, GRect(0, 94, w, 34),
                               FONT_KEY_GOTHIC_28_BOLD, GTextAlignmentCenter);
@@ -168,6 +168,14 @@ static void window_load(Window *window) {
     s_running = true;
     s_loc_recorded = false;
 
+    /* Show the ke0 actually used (numerical ~0.20-0.24, or regression fallback).
+       Also logged so it can be read off real hardware via `pebble logs`. */
+    {
+        char ke0_s[12];
+        fmt_fixed3(ke0_s, sizeof(ke0_s), s_pk.ke0);
+        snprintf(s_unit_buf, sizeof(s_unit_buf), "ke0 %s /min", ke0_s);
+        text_layer_set_text(s_unit_layer, s_unit_buf);
+    }
     APP_LOG(APP_LOG_LEVEL_INFO, "ke0_x100000=%d V1_x1000=%d k10_x100000=%d",
             (int)(s_pk.ke0 * 100000), (int)(s_pk.V1 * 1000),
             (int)(s_pk.k10 * 100000));

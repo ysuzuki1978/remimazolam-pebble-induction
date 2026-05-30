@@ -1,7 +1,7 @@
 {
   "name": "remimazolam_pebble_induction",
   "author": "ysuzuki",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "keywords": ["pebble-app"],
   "private": true,
   "dependencies": {},
