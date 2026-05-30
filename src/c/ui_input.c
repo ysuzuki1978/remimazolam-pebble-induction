@@ -81,7 +81,7 @@ static void num_selected(NumberWindow *nw, void *context) {
         case ROW_AGE:    g_input.age = v; break;
         case ROW_WEIGHT: g_input.weight = v; break;
         case ROW_HEIGHT: g_input.height = v; break;
-        case ROW_BOLUS:  g_input.bolus_x10 = v; break;
+        case ROW_BOLUS:  g_input.bolus_x10 = v * 10; break;   /* edited in whole mg */
         default: break;
     }
     app_save_input();
@@ -96,7 +96,7 @@ static void edit_number(int row) {
         case ROW_AGE:    label = "Age (yr)";       min = 18;  max = 100; step = 1; value = g_input.age; break;
         case ROW_WEIGHT: label = "Weight (kg)";    min = 30;  max = 200; step = 1; value = g_input.weight; break;
         case ROW_HEIGHT: label = "Height (cm)";    min = 120; max = 220; step = 1; value = g_input.height; break;
-        case ROW_BOLUS:  label = "Bolus (0.1 mg)"; min = 10;  max = 150; step = 5; value = g_input.bolus_x10; break;
+        case ROW_BOLUS:  label = "Bolus (mg)";     min = 1;   max = 15;  step = 1; value = g_input.bolus_x10 / 10; break;
         default: return;
     }
     s_editing_row = row;

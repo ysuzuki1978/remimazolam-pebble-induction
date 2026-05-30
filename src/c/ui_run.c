@@ -168,17 +168,13 @@ static void window_load(Window *window) {
     s_running = true;
     s_loc_recorded = false;
 
-    /* Show the ke0 actually used (numerical ~0.20-0.24, or regression fallback).
-       Also logged so it can be read off real hardware via `pebble logs`. */
+    /* Show the ke0 actually used (numerical ~0.20-0.24, or regression fallback). */
     {
         char ke0_s[12];
         fmt_fixed3(ke0_s, sizeof(ke0_s), s_pk.ke0);
         snprintf(s_unit_buf, sizeof(s_unit_buf), "ke0 %s /min", ke0_s);
         text_layer_set_text(s_unit_layer, s_unit_buf);
     }
-    APP_LOG(APP_LOG_LEVEL_INFO, "ke0_x100000=%d V1_x1000=%d k10_x100000=%d",
-            (int)(s_pk.ke0 * 100000), (int)(s_pk.V1 * 1000),
-            (int)(s_pk.k10 * 100000));
 
     render();
     start_timer();
