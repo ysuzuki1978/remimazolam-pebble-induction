@@ -28,8 +28,9 @@ requirement that the concentration calculation must not be altered.
 2. **Start** — initialises the central compartment with the bolus and advances
    the 3-compartment PK + effect-site ODE by RK4 every 0.6 s (one tick =
    exactly 0.6 s of simulated time, matching the original engine).
-3. **Live display** — large effect-site Ce (µg/mL), the ke0 in use, elapsed
-   time, and plasma Cp.
+3. **Live display** — the patient and bolus as entered (two lines at the top),
+   effect-site Ce (µg/mL) in seven-segment digits that fill the rest of the
+   screen, elapsed time, and plasma Cp with the ke0 in use.
 4. **LOC** — press SELECT at loss of consciousness to record Ce and the elapsed
    time.
 
@@ -38,12 +39,13 @@ Buttons in the run window: **SELECT** = record LOC · **UP** = pause/resume ·
 
 ## Screenshots
 
-Captured on the Pebble Time 2 (`emery`) emulator.
+The two form screens were captured on the Pebble Time 2 (`emery`) emulator,
+the run window on a physical Pebble Time 2.
 
-| Patient form | Edit a value | Live prediction | LOC recorded |
-|:---:|:---:|:---:|:---:|
-| <img src="screenshots/input_form.png" width="190"> | <img src="screenshots/numwindow.png" width="190"> | <img src="screenshots/run_ke0.png" width="190"> | <img src="screenshots/run_loc.png" width="190"> |
-| Age / Weight / Height / Sex / ASA-PS / Bolus | up / down + select | Ce, ke0 in use, time, Cp | Ce & time at loss of consciousness |
+| Patient form | Edit a value | Live prediction, LOC recorded |
+|:---:|:---:|:---:|
+| <img src="screenshots/input_form.png" width="190"> | <img src="screenshots/numwindow.png" width="190"> | <img src="screenshots/run_loc.png" width="190"> |
+| Age / Weight / Height / Sex / ASA-PS / Bolus | up / down + select | Patient and bolus, Ce, time, LOC record, Cp and ke0 |
 
 ## Scientific basis
 
@@ -71,7 +73,9 @@ pebble install --phone <ip>          # install to a paired watch/phone
 pebble logs --phone <ip>             # view APP_LOG output
 ```
 
-Active SDK during development: 4.9.169 (arm-none-eabi-gcc 14.2).
+Active SDK during development: 4.9.169 (arm-none-eabi-gcc 14.2) for v1.0.0;
+v1.1.0 was built with SDK 4.44 and the on-device ke0 for the default patient
+was confirmed unchanged (0.221).
 
 ## Validation
 
@@ -130,6 +134,7 @@ src/c/pk_model.{c,h}   PK/ke0/RK4 core — platform-independent (host + ARM), ma
 src/c/fmt.{c,h}        float/time formatting (Pebble snprintf lacks %f)
 src/c/ui_input.c       patient/bolus form (MenuLayer + NumberWindow)
 src/c/ui_run.c         real-time Ce display + LOC recording (app_timer)
+src/c/bigdigits.{c,h}  seven-segment digits for the large Ce readout
 src/c/main.c           entry point, shared state, persistence
 src/c/app.h            shared types and window navigation
 validation/            host validation harness (see above)
@@ -137,7 +142,7 @@ validation/            host validation harness (see above)
 
 ## Version
 
-Current: **v1.0.0**. See [CHANGELOG.md](CHANGELOG.md).
+Current: **v1.1.0**. See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
